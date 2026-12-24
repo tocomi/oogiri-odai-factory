@@ -3,7 +3,7 @@ import type { Category, OdaiResponse } from '@/types'
 import { persistGeneratedOdais } from './db'
 import { buildPrompt, parseOdaiResponse } from './prompts'
 
-const GEMINI_MODEL = 'gemini-3.1-flash-lite'
+const GEMINI_MODEL = 'gemini-3.5-flash-lite'
 
 export async function generateOdaiWithGemini(
   category?: Category,
@@ -33,6 +33,7 @@ export async function generateOdaiWithGemini(
       contents: prompt,
       config: {
         temperature: 1.0,
+        maxOutputTokens: 2000,
       },
     })
 

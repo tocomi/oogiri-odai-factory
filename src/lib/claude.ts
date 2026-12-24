@@ -5,9 +5,10 @@ import { buildPrompt, parseOdaiResponse } from './prompts'
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
+  maxRetries: 0,
 })
 
-const CLAUDE_MODEL = 'claude-sonnet-5'
+const CLAUDE_MODEL = 'claude-sonnet-5-6'
 
 export async function generateOdaiWithClaude(
   category?: Category,
@@ -28,29 +29,34 @@ export async function generateOdaiWithClaude(
       customPrompt,
     })
 
-    const message = await anthropic.messages.create({
+    const request = {
       model: CLAUDE_MODEL,
-      max_tokens: 2000,
-      // Sonnet 5 は thinking 省略時に adaptive thinking が有効になり
-      // max_tokens を消費するため、従来挙動を維持する目的で無効化
-      thinking: { type: 'disabled' },
+      // Sonnet 5.6 では推論トークンも上限に含まれる。
+      max_tokens: 4096,
+      output_config: { effort: 'low' },
       messages: [
         {
           role: 'user',
           content: prompt,
         },
       ],
-    })
+    } satisfies Anthropic.MessageCreateParamsNonStreaming & {
+      output_config: { effort: 'low' }
+    }
+    const message = await anthropic.messages.create(request)
 
-    const content = message.content[0]
-    if (content.type !== 'text') {
+    const content = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    if (!content) {
       return {
         success: false,
         error: 'Unexpected response type from Claude',
       }
     }
 
-    const parsed = parseOdaiResponse(content.text)
+    const parsed = parseOdaiResponse(content)
 
     if (parsed.length === 0) {
       return {

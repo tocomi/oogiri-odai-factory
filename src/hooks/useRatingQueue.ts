@@ -80,25 +80,32 @@ export function useRatingQueue({ active }: { active: boolean }) {
   const fetchingRef = useRef(false)
   const providerIndexRef = useRef(Math.floor(Math.random() * PROVIDERS.length))
   const retryAttemptRef = useRef(0)
+  const retryAtRef = useRef(0)
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ratedHeadRef = useRef<string | null>(null)
 
   const current: GeneratedOdai | undefined = queue[0]
 
-  const scheduleRetry = useCallback(() => {
+  const scheduleRetry = useCallback((retryAfterSeconds = 0) => {
     retryAttemptRef.current += 1
-    const delay = Math.min(
+    const backoff = Math.min(
       RETRY_MAX_DELAY_MS,
       RETRY_BASE_DELAY_MS * 2 ** (retryAttemptRef.current - 1),
     )
+    const delay = Math.max(backoff, retryAfterSeconds * 1000)
+    retryAtRef.current = Date.now() + delay
     if (retryTimerRef.current) {
       clearTimeout(retryTimerRef.current)
     }
-    retryTimerRef.current = setTimeout(() => setRetryNonce((n) => n + 1), delay)
+    retryTimerRef.current = setTimeout(() => {
+      retryAtRef.current = 0
+      retryTimerRef.current = null
+      setRetryNonce((n) => n + 1)
+    }, delay)
   }, [])
 
   const refill = useCallback(async () => {
-    if (fetchingRef.current) return
+    if (fetchingRef.current || Date.now() < retryAtRef.current) return
     fetchingRef.current = true
 
     // プロバイダはラウンドロビン、カテゴリはランダムに散らして
@@ -118,7 +125,13 @@ export function useRatingQueue({ active }: { active: boolean }) {
         body: JSON.stringify({ category, count: BATCH_COUNT }),
       })
       const json = await res.json()
-      if (json.success && json.data?.odais?.length) {
+      if (res.status === 429 && json.error === 'GENERATION_RATE_LIMIT') {
+        const retryAfter = Number(res.headers.get('Retry-After'))
+        setError('生成回数の上限に達しました（時間をおいて自動で再試行します）')
+        scheduleRetry(
+          Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 0,
+        )
+      } else if (json.success && json.data?.odais?.length) {
         retryAttemptRef.current = 0
         setError(null)
         setQueue((q) => [...q, ...json.data.odais])

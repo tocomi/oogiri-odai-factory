@@ -5,9 +5,10 @@ import { buildPrompt, parseOdaiResponse } from './prompts'
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
+  maxRetries: 0,
 })
 
-const OPENAI_MODEL = 'gpt-5.6-luna'
+const OPENAI_MODEL = 'gpt-6-luna'
 
 export async function generateOdaiWithOpenAI(
   category?: Category,
@@ -40,6 +41,7 @@ export async function generateOdaiWithOpenAI(
         },
       ],
       max_completion_tokens: 2000,
+      reasoning_effort: 'none',
       temperature: 1,
     })
 

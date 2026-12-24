@@ -121,6 +121,16 @@ interface GenerateAllResponse {
 }
 ```
 
+## 生成リクエストの上限
+
+OpenAI・Claude・Gemini の3つの POST エンドポイントで、同じ上限を共有します。
+
+- 同じIPから直近60秒間に12回まで。Vercel が送信元 IP を付与しない場合は共通枠を使います。
+- アプリ全体で直近24時間に300回まで。環境変数 `GENERATION_DAILY_LIMIT` に正の整数を設定すると変更できます。
+- `count` は1〜10の整数で、`customPrompt` は200文字以内です。
+
+DBで枠を確保してからAIに送信するため、送信先がエラーを返した場合も1回に数えます。上限に達すると HTTP 429 と `GENERATION_RATE_LIMIT` を返します。`Retry-After` ヘッダーには再試行までの秒数が入ります。
+
 ## カテゴリ一覧
 
 ```typescript

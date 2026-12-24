@@ -127,31 +127,44 @@ const MIGRATIONS: Migration[] = [
       'CREATE INDEX IF NOT EXISTS idx_generation_techniques_technique ON generation_techniques(technique)',
     )
   },
+  // v4: AI に送る前に生成リクエストの枠を確保する。
+  async (tx) => {
+    await tx.execute(`CREATE TABLE IF NOT EXISTS generation_requests (
+      client_key TEXT NOT NULL,
+      requested_at INTEGER NOT NULL
+    )`)
+    await tx.execute(
+      'CREATE INDEX IF NOT EXISTS idx_generation_requests_time ON generation_requests(requested_at)',
+    )
+    await tx.execute(
+      'CREATE INDEX IF NOT EXISTS idx_generation_requests_client_time ON generation_requests(client_key, requested_at)',
+    )
+  },
 ]
 
 async function migrate(c: Client): Promise<void> {
-  await c.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
-    version INTEGER PRIMARY KEY,
-    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`)
-  const res = await c.execute(
-    'SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations',
-  )
-  const applied = Number(res.rows[0].version)
+  const tx = await c.transaction('write')
+  try {
+    await tx.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`)
+    const res = await tx.execute(
+      'SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations',
+    )
+    const applied = Number(res.rows[0].version)
 
-  for (let version = applied + 1; version <= MIGRATIONS.length; version++) {
-    const tx = await c.transaction('write')
-    try {
+    for (let version = applied + 1; version <= MIGRATIONS.length; version++) {
       await MIGRATIONS[version - 1](tx)
       await tx.execute({
         sql: 'INSERT INTO schema_migrations (version) VALUES (?)',
         args: [version],
       })
-      await tx.commit()
-    } finally {
-      // commit 済みなら no-op、失敗時はロールバックされる
-      tx.close()
     }
+    await tx.commit()
+  } finally {
+    // commit 済みなら no-op、失敗時はロールバックされる
+    tx.close()
   }
 }
 
@@ -165,6 +178,79 @@ async function ensureSchema(): Promise<void> {
     })
   }
   return schemaReady
+}
+
+const MINUTE_SECONDS = 60
+const DAY_SECONDS = 24 * 60 * 60
+const CLIENT_MINUTE_LIMIT = 12
+const DEFAULT_DAILY_LIMIT = 300
+
+/** 送信枠を確保し、上限に達した場合は再試行までの秒数を返す。 */
+export async function reserveGenerationRequest(
+  clientKey: string,
+): Promise<number> {
+  await ensureSchema()
+  const c = getClient()
+  const now = Math.floor(Date.now() / 1000)
+  const minuteStart = now - MINUTE_SECONDS
+  const dayStart = now - DAY_SECONDS
+  const configuredLimit = Number(process.env.GENERATION_DAILY_LIMIT)
+  const dailyLimit =
+    Number.isSafeInteger(configuredLimit) && configuredLimit > 0
+      ? configuredLimit
+      : DEFAULT_DAILY_LIMIT
+
+  // 判定と記録を同じ書き込みトランザクションで実行する。
+  const [, reservation] = await c.batch(
+    [
+      {
+        sql: 'DELETE FROM generation_requests WHERE requested_at <= ?',
+        args: [dayStart],
+      },
+      {
+        sql: `INSERT INTO generation_requests (client_key, requested_at)
+          SELECT ?, ?
+          WHERE (SELECT COUNT(*) FROM generation_requests) < ?
+            AND (SELECT COUNT(*) FROM generation_requests
+              WHERE client_key = ? AND requested_at > ?) < ?`,
+        args: [
+          clientKey,
+          now,
+          dailyLimit,
+          clientKey,
+          minuteStart,
+          CLIENT_MINUTE_LIMIT,
+        ],
+      },
+    ],
+    'write',
+  )
+  if (reservation.rowsAffected === 1) return 0
+
+  const {
+    rows: [reset],
+  } = await c.execute({
+    sql: `SELECT
+      (SELECT requested_at + ? FROM generation_requests
+        WHERE requested_at > ? ORDER BY requested_at DESC LIMIT 1 OFFSET ?) AS day_reset,
+      (SELECT requested_at + ? FROM generation_requests
+        WHERE client_key = ? AND requested_at > ?
+        ORDER BY requested_at DESC LIMIT 1 OFFSET ?) AS minute_reset`,
+    args: [
+      DAY_SECONDS,
+      dayStart,
+      dailyLimit - 1,
+      MINUTE_SECONDS,
+      clientKey,
+      minuteStart,
+      CLIENT_MINUTE_LIMIT - 1,
+    ],
+  })
+  return Math.max(
+    1,
+    Number(reset.day_reset) - now,
+    Number(reset.minute_reset) - now,
+  )
 }
 
 /**

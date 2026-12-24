@@ -1,43 +1,8 @@
-import { type NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { generateOdaiWithGemini } from '@/lib/gemini'
-import type { OdaiRequest } from '@/types'
+import { createGenerationHandler } from '@/lib/generation-route'
 
-export async function POST(request: NextRequest) {
-  try {
-    const body: OdaiRequest = await request.json()
-
-    const { category, count = 5, customPrompt } = body
-
-    // バリデーション
-    if (count < 1 || count > 10) {
-      return NextResponse.json(
-        { success: false, error: 'Count must be between 1 and 10' },
-        { status: 400 },
-      )
-    }
-
-    const result = await generateOdaiWithGemini(category, count, customPrompt)
-
-    if (!result.success) {
-      const statusCode =
-        result.error === 'API_RATE_LIMIT'
-          ? 429
-          : result.error === 'API_QUOTA_EXCEEDED'
-            ? 402
-            : 500
-
-      return NextResponse.json(result, { status: statusCode })
-    }
-
-    return NextResponse.json(result)
-  } catch (error) {
-    console.error('Gemini API route error:', error)
-    return NextResponse.json(
-      { success: false, error: 'Internal server error' },
-      { status: 500 },
-    )
-  }
-}
+export const POST = createGenerationHandler(generateOdaiWithGemini)
 
 export async function GET() {
   return NextResponse.json(

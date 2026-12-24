@@ -8,9 +8,9 @@ OpenAI GPT、Claude、Geminiの3つのAIを活用して、多様で創造的な�
 - **言語**: TypeScript
 - **スタイリング**: Tailwind CSS
 - **AI APIs**: 
-  - OpenAI API (GPT-4)
-  - Anthropic Claude API
-  - Google Gemini API
+  - OpenAI API (`gpt-6-luna`)
+  - Anthropic Claude API (`claude-sonnet-5-6`)
+  - Google Gemini API (`gemini-3.5-flash-lite`)
 
 ## 📱 主要機能
 
