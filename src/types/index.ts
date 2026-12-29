@@ -15,6 +15,7 @@ export interface FeedbackRequest {
 }
 
 export interface FeedbackDeleteRequest {
+  odaiId: string
   eventId: number
 }
 

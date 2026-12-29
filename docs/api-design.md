@@ -125,11 +125,20 @@ interface GenerateAllResponse {
 
 OpenAI・Claude・Gemini の3つの POST エンドポイントで、同じ上限を共有します。
 
-- 同じIPから直近60秒間に12回まで。Vercel が送信元 IP を付与しない場合は共通枠を使います。
+- 同じIPから直近60秒間に12回まで。Vercel 以外では、プロキシが必ず上書きする単一IPのヘッダー名を `CLIENT_IP_HEADER` に設定します（例: `x-real-ip`）。未設定、または IP を特定できない場合は全員で共通枠を使います。
 - アプリ全体で直近24時間に300回まで。環境変数 `GENERATION_DAILY_LIMIT` に正の整数を設定すると変更できます。
 - `count` は1〜10の整数で、`customPrompt` は200文字以内です。
 
 DBで枠を確保してからAIに送信するため、送信先がエラーを返した場合も1回に数えます。上限に達すると HTTP 429 と `GENERATION_RATE_LIMIT` を返します。`Retry-After` ヘッダーには再試行までの秒数が入ります。
+
+## 評価 API
+
+**URL**: `/api/feedback`
+
+- `POST` `{ odaiId, type }`: 評価を記録し、`eventId` を返します。1つのお題に残るのは、評価（`like` / `dislike` / `skip`）と `copy` のそれぞれ最新の1件です。再送すると置き換わります。
+- `DELETE` `{ odaiId, eventId }`: 評価を取り消します。両方が一致する場合だけ削除します。
+
+どちらも対象がなければ HTTP 404 を返します。`odaiId` は推測できない UUID で、生成したクライアントにだけ返します。評価の権限を兼ねるため、他人に見える場所へ出さないでください。
 
 ## カテゴリ一覧
 
