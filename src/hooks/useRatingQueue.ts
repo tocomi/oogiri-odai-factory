@@ -40,14 +40,17 @@ function postFeedback(
  * 記録済みの評価を削除する。
  * eventId が確定する前に取り消される場合があるので、Promise のまま受け取る
  */
-function undoFeedback(eventIdPromise: Promise<number | null>) {
-  eventIdPromise
+function undoFeedback(
+  odaiId: string,
+  eventIdPromise: Promise<number | null>,
+): Promise<unknown> {
+  return eventIdPromise
     .then((eventId) => {
       if (eventId === null) return
       return fetch('/api/feedback', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ eventId }),
+        body: JSON.stringify({ odaiId, eventId }),
       })
     })
     .catch(() => {})
@@ -83,6 +86,8 @@ export function useRatingQueue({ active }: { active: boolean }) {
   const retryAtRef = useRef(0)
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const ratedHeadRef = useRef<string | null>(null)
+  // 取り消し直後の再評価が、取り消し対象の評価より先にサーバーへ届かないようにする
+  const undoPromiseRef = useRef<Promise<unknown>>(Promise.resolve())
 
   const current: GeneratedOdai | undefined = queue[0]
 
@@ -173,7 +178,9 @@ export function useRatingQueue({ active }: { active: boolean }) {
       if (!odai || ratedHeadRef.current === odai.id) return null
 
       ratedHeadRef.current = odai.id
-      const eventIdPromise = postFeedback(odai.id, type)
+      const eventIdPromise = undoPromiseRef.current.then(() =>
+        postFeedback(odai.id, type),
+      )
       setHistory((h) => [
         ...h.slice(-(MAX_HISTORY - 1)),
         { odai, type, eventIdPromise },
@@ -202,7 +209,10 @@ export function useRatingQueue({ active }: { active: boolean }) {
     // 戻したお題を再評価できるようにする
     ratedHeadRef.current = null
     setQueue((q) => [entry.odai, ...q])
-    undoFeedback(entry.eventIdPromise)
+    undoPromiseRef.current = Promise.all([
+      undoPromiseRef.current,
+      undoFeedback(entry.odai.id, entry.eventIdPromise),
+    ])
     return { odai: entry.odai, type: entry.type }
   }, [history])
 

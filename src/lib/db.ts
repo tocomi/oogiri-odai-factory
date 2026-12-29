@@ -326,32 +326,56 @@ export async function persistGeneratedOdais(params: {
 }
 
 /**
- * 評価イベントを1件記録する。
+ * 評価イベントを記録する。
  *
- * @returns 記録した行の id（取り消し時に {@link deleteFeedback} へ渡す）
+ * 1つのお題に残すのは、評価（like/dislike/skip）と copy をそれぞれ最新の1件だけ。
+ * 再送や連投で集計が水増しされないよう、同じお題の古いイベントは置き換える。
+ *
+ * @returns 記録した行の id（取り消し時に {@link deleteFeedback} へ渡す）。
+ *   お題が存在しない場合は null
  */
 export async function recordFeedback(
   odaiId: string,
   type: FeedbackType,
-): Promise<number> {
+): Promise<number | null> {
   await ensureSchema()
-  const result = await getClient().execute({
-    sql: 'INSERT INTO feedback_events (odai_id, type) VALUES (?, ?)',
-    args: [odaiId, type],
-  })
-  return Number(result.lastInsertRowid)
+  const [, inserted] = await getClient().batch(
+    [
+      {
+        sql: `DELETE FROM feedback_events
+          WHERE odai_id = ? AND (type = 'copy') = (? = 'copy')`,
+        args: [odaiId, type],
+      },
+      {
+        sql: `INSERT INTO feedback_events (odai_id, type)
+          SELECT id, ? FROM odais WHERE id = ?`,
+        args: [type, odaiId],
+      },
+    ],
+    'write',
+  )
+  return inserted.rowsAffected === 1 ? Number(inserted.lastInsertRowid) : null
 }
 
 /**
  * ユーザーが評価を取り消したときに該当イベントを削除する。
  *
+ * eventId は連番で推測できるため、それだけでは削除させない。
+ * 生成したクライアントにしか返していない odaiId（UUID）との一致を必須にする。
+ *
  * 取り消されたイベントを残すと like/dislike の集計が実際の評価とずれるため、
  * 論理削除ではなく物理削除にしている。
+ *
+ * @returns 削除できたかどうか
  */
-export async function deleteFeedback(eventId: number): Promise<void> {
+export async function deleteFeedback(
+  eventId: number,
+  odaiId: string,
+): Promise<boolean> {
   await ensureSchema()
-  await getClient().execute({
-    sql: 'DELETE FROM feedback_events WHERE id = ?',
-    args: [eventId],
+  const result = await getClient().execute({
+    sql: 'DELETE FROM feedback_events WHERE id = ? AND odai_id = ?',
+    args: [eventId, odaiId],
   })
+  return result.rowsAffected > 0
 }
