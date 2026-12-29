@@ -17,6 +17,21 @@ type GenerateOdai = (
 
 const MAX_CUSTOM_PROMPT_LENGTH = 200
 
+/**
+ * レート制限のキーに使う送信元 IP を返す。特定できなければ undefined。
+ *
+ * X-Forwarded-For などはクライアントが自由に偽装できるため、既定では信用しない。
+ * Vercel 以外では、プロキシが必ず上書きするヘッダーを CLIENT_IP_HEADER で明示する。
+ */
+function getClientIp(request: Request): string | undefined {
+  const header =
+    process.env.VERCEL === '1'
+      ? 'x-vercel-forwarded-for'
+      : process.env.CLIENT_IP_HEADER?.trim()
+  const ip = header ? request.headers.get(header)?.trim() : undefined
+  return ip && isIP(ip) ? ip : undefined
+}
+
 export function createGenerationHandler(generate: GenerateOdai) {
   return async (request: Request) => {
     const body: OdaiRequest | null = await request.json().catch(() => null)
@@ -45,15 +60,11 @@ export function createGenerationHandler(generate: GenerateOdai) {
     }
 
     try {
-      // Vercel が付与する IP を使用する。取得できない場合は同じ枠を共有する。
-      const ip =
-        process.env.VERCEL === '1'
-          ? request.headers.get('x-vercel-forwarded-for')?.trim()
-          : undefined
-      const clientKey =
-        ip && isIP(ip)
-          ? createHash('sha256').update(ip).digest('hex')
-          : 'unknown'
+      // IP を特定できない場合は、制限が外れないよう同じ枠を共有する。
+      const ip = getClientIp(request)
+      const clientKey = ip
+        ? createHash('sha256').update(ip).digest('hex')
+        : 'unknown'
       const retryAfter = await reserveGenerationRequest(clientKey)
       if (retryAfter > 0) {
         return NextResponse.json(
