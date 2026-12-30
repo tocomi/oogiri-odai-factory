@@ -3,11 +3,6 @@ import type { Category, OdaiResponse } from '@/types'
 import { persistGeneratedOdais } from './db'
 import { buildPrompt, parseOdaiResponse } from './prompts'
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-  maxRetries: 0,
-})
-
 const OPENAI_MODEL = 'gpt-6-luna'
 
 export async function generateOdaiWithOpenAI(
@@ -16,12 +11,17 @@ export async function generateOdaiWithOpenAI(
   customPrompt?: string,
 ): Promise<OdaiResponse> {
   try {
-    if (!process.env.OPENAI_API_KEY) {
+    const apiKey = process.env.OPENAI_API_KEY
+    if (!apiKey) {
       return {
         success: false,
         error: 'OPENAI_API_KEY is not configured',
       }
     }
+
+    // APIキー未設定の環境（Previewなど）でもビルド時のモジュール評価で
+    // 落ちないよう、クライアント生成はキー確認後まで遅らせる
+    const openai = new OpenAI({ apiKey, maxRetries: 0 })
 
     const { prompt, techniqueVariant, presentedTechniques } = buildPrompt({
       category,
