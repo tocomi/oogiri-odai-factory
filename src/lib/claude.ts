@@ -3,11 +3,6 @@ import type { Category, OdaiResponse } from '@/types'
 import { persistGeneratedOdais } from './db'
 import { buildPrompt, parseOdaiResponse } from './prompts'
 
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY,
-  maxRetries: 0,
-})
-
 const CLAUDE_MODEL = 'claude-sonnet-5-6'
 
 export async function generateOdaiWithClaude(
@@ -16,12 +11,17 @@ export async function generateOdaiWithClaude(
   customPrompt?: string,
 ): Promise<OdaiResponse> {
   try {
-    if (!process.env.ANTHROPIC_API_KEY) {
+    const apiKey = process.env.ANTHROPIC_API_KEY
+    if (!apiKey) {
       return {
         success: false,
         error: 'ANTHROPIC_API_KEY is not configured',
       }
     }
+
+    // APIキー未設定の環境（Previewなど）でもビルド時のモジュール評価で
+    // 落ちないよう、クライアント生成はキー確認後まで遅らせる
+    const anthropic = new Anthropic({ apiKey, maxRetries: 0 })
 
     const { prompt, techniqueVariant, presentedTechniques } = buildPrompt({
       category,
